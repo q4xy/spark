@@ -11,6 +11,8 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Lock,
+  Loader2,
   MoreVertical,
   Palette,
   Paperclip,
@@ -38,6 +40,12 @@ import { SnapCaptureModal } from './SnapCaptureModal';
 import { StatusTicks } from './StatusTicks';
 
 type MediaDrawerTab = 'photos' | 'videos' | 'files';
+
+type PendingAttachment = {
+  id: string;
+  file: File;
+  previewUrl: string;
+};
 
 function hasStoredMedia(msg: LocalMessage): boolean {
   return Boolean(
@@ -330,6 +338,8 @@ export function ChatWindow({
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [uploadState, setUploadState] = useState<{ label: string; progress: number } | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [isSending, setIsSending] = useState(false);
 
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -337,9 +347,18 @@ export function ChatWindow({
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const uploadCancelRef = useRef<AbortController | null>(null);
+  const previewUrlsRef = useRef<string[]>([]);
 
   const me = normalizeEmail(myEmail);
   const grouped = useMemo(() => groupMessages(messages), [messages]);
+  const canSend = Boolean(draft.trim()) || pendingAttachments.length > 0;
+
+  useEffect(() => {
+    return () => {
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrlsRef.current = [];
+    };
+  }, []);
 
   const photoItems = useMemo(
     () =>
@@ -407,17 +426,12 @@ export function ChatWindow({
   const isSaved = Boolean(conversation.isSavedMessages);
   const online = !isSaved && isPresenceOnline(peerPresence);
 
-  const handleSend = async () => {
-    const clean = draft.trim();
-    if (!clean) return;
-    setDraft('');
-    const currentReply = replyTo;
-    setReplyTo(null);
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    await onSendText(clean, currentReply);
-  };
+  const addPendingFiles = (files: File[]) => {
+    if (isSending) {
+      onToast('Please wait for the current upload to finish.', 'warning');
+      return;
+    }
 
-  const handleSelectedFiles = async (files: File[]) => {
     const valid = files.filter((file) => file.size <= MAX_UPLOAD_BYTES);
     if (valid.length === 0) {
       onToast('All selected files exceed the 250 MB limit.', 'warning');
@@ -430,34 +444,89 @@ export function ChatWindow({
       );
     }
 
-    const controller = new AbortController();
-    uploadCancelRef.current = controller;
+    const additions = valid.map((file) => {
+      const id = `${Date.now()}-${file.name}-${file.size}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+      const previewUrl = URL.createObjectURL(file);
+      previewUrlsRef.current.push(previewUrl);
+      return { id, file, previewUrl };
+    });
+
+    setPendingAttachments((prev) => [...prev, ...additions]);
+  };
+
+  const removePendingAttachment = (id: string) => {
+    const item = pendingAttachments.find((p) => p.id === id);
+    if (!item) return;
+    previewUrlsRef.current = previewUrlsRef.current.filter(
+      (url) => url !== item.previewUrl
+    );
+    URL.revokeObjectURL(item.previewUrl);
+    setPendingAttachments((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleSend = async () => {
+    if (isSending) return;
+    const clean = draft.trim();
+    if (!clean && pendingAttachments.length === 0) return;
+
+    setIsSending(true);
+    setDraft('');
+    const currentReply = replyTo;
+    setReplyTo(null);
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+
+    const attachments = pendingAttachments;
+    let textSent = false;
 
     try {
-      for (const file of valid) {
-        if (controller.signal.aborted) break;
-        setUploadState({ label: file.name, progress: 8 });
-        const prepared = await prepareUploadAttachment(
-          file,
-          (pct) => setUploadState({ label: file.name, progress: pct }),
-          conversation.id,
-          controller.signal
-        );
-        await onSendAttachment(prepared);
+      if (clean) {
+        try {
+          await onSendText(clean, currentReply);
+          textSent = true;
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'Could not send message', 'warning');
+        }
       }
-      onToast(
-        valid.length === 1 ? `Sent ${valid[0].name}` : `Sent ${valid.length} files`,
-        'success'
-      );
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        onToast('Upload cancelled.', 'neutral');
-      } else {
-        onToast(err instanceof Error ? err.message : 'Could not send file', 'warning');
+
+      if (clean && !textSent) return;
+      if (attachments.length === 0) return;
+
+      const controller = new AbortController();
+      uploadCancelRef.current = controller;
+
+      try {
+        for (const item of attachments) {
+          if (controller.signal.aborted) break;
+          setUploadState({ label: item.file.name, progress: 8 });
+          const prepared = await prepareUploadAttachment(
+            item.file,
+            (pct) => setUploadState({ label: item.file.name, progress: pct }),
+            conversation.id,
+            controller.signal
+          );
+          await onSendAttachment(prepared);
+          removePendingAttachment(item.id);
+        }
+        onToast(
+          attachments.length === 1
+            ? `Sent ${attachments[0].file.name}`
+            : `Sent ${attachments.length} files`,
+          'success'
+        );
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          onToast('Upload cancelled.', 'neutral');
+        } else {
+          onToast(err instanceof Error ? err.message : 'Could not send file', 'warning');
+        }
+      } finally {
+        uploadCancelRef.current = null;
+        window.setTimeout(() => setUploadState(null), 350);
       }
     } finally {
-      uploadCancelRef.current = null;
-      window.setTimeout(() => setUploadState(null), 350);
+      setIsSending(false);
     }
   };
 
@@ -1006,7 +1075,7 @@ export function ChatWindow({
           onChange={(e) => {
             const files = Array.from(e.target.files || []);
             e.target.value = '';
-            if (files.length > 0) void handleSelectedFiles(files);
+            if (files.length > 0) addPendingFiles(files);
           }}
         />
         <input
@@ -1018,11 +1087,47 @@ export function ChatWindow({
           onChange={(e) => {
             const files = Array.from(e.target.files || []);
             e.target.value = '';
-            if (files.length > 0) void handleSelectedFiles(files);
+            if (files.length > 0) addPendingFiles(files);
           }}
         />
 
         <div className="mx-auto max-w-3xl">
+          {pendingAttachments.length > 0 && (
+            <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
+              {pendingAttachments.map((item) => (
+                <div
+                  key={item.id}
+                  title={`${item.file.name} (${formatBytes(item.file.size)})`}
+                  className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)]"
+                >
+                  {item.file.type.startsWith('image/') ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-1 text-center">
+                      <FileText className="h-4 w-4 text-[var(--accent-2)]" />
+                      <span className="truncate text-[9px] text-[var(--text-muted)]">
+                        {formatBytes(item.file.size)}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removePendingAttachment(item.id)}
+                    disabled={isSending}
+                    className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black disabled:opacity-40"
+                    aria-label={`Remove ${item.file.name}`}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Upload Progress Bar */}
           {uploadState && (
             <div className="mb-2 space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2">
@@ -1172,17 +1277,27 @@ export function ChatWindow({
             <button
               type="button"
               onClick={() => void handleSend()}
-              disabled={!draft.trim()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-[0.98] disabled:opacity-40"
+              disabled={isSending || (!draft.trim() && pendingAttachments.length === 0)}
+              aria-busy={isSending}
+              aria-label={isSending ? 'Sending message' : 'Send message'}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
               style={{
-                background: draft.trim() ? 'var(--accent-gradient)' : 'var(--bg-surface-hover)',
-                boxShadow: draft.trim() ? 'var(--accent-glow)' : 'none',
+                background: canSend ? 'var(--accent-gradient)' : 'var(--bg-surface-hover)',
+                boxShadow: canSend ? 'var(--accent-glow)' : 'none',
               }}
-              aria-label="Send message"
             >
-              <Send className="h-4 w-4" />
+              {isSending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
             </button>
           </div>
+
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">
+            <Lock className="h-3.5 w-3.5" />
+            End-to-end encrypted
+          </p>
         </div>
       </footer>
 

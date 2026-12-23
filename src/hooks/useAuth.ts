@@ -140,15 +140,32 @@ export function useAuth(): AuthState {
     }
 
     const isGoogle = user.providerData.some((p) => p.providerId === 'google.com');
+    const defaultHandle = getDefaultUsernameFromEmail(normalized);
+
+    // Persist a profile document on first sign-in/sign-up so the user is
+    // discoverable by sidebar search even before setup is complete.
+    const existingDoc = await getUserProfileDoc(user.uid);
+    const localConfirmedForUid =
+      window.localStorage.getItem(USERNAME_CONFIRMED_KEY) === user.uid;
+
+    if (!existingDoc) {
+      await syncUserProfileDoc({
+        uid: user.uid,
+        email: normalized,
+        displayName: resolvedName,
+        username: defaultHandle,
+        photoURL: resolvedPhoto,
+        profileCompleted: false,
+        provider: providerId,
+      });
+    }
+
     if (!isGoogle && !user.emailVerified) {
       setStatus('verify-email');
       return;
     }
 
     // Check if user already picked a unique username in Firestore or local storage
-    const existingDoc = await getUserProfileDoc(user.uid);
-    const localConfirmedForUid = window.localStorage.getItem(USERNAME_CONFIRMED_KEY) === user.uid;
-
     if (existingDoc?.profileCompleted === true && existingDoc.username) {
       setUsername(existingDoc.username);
       setDisplayName(existingDoc.displayName || resolvedName);
@@ -193,8 +210,25 @@ export function useAuth(): AuthState {
       return;
     }
 
+    // Incomplete profile: keep any saved username but ensure the search
+    // field is present on the document.
+    if (existingDoc) {
+      await syncUserProfileDoc({
+        uid: user.uid,
+        email: normalized,
+        displayName: existingDoc.displayName || resolvedName,
+        username: existingDoc.username || defaultHandle,
+        photoURL: existingDoc.photoURL || resolvedPhoto,
+        profileCompleted: existingDoc.profileCompleted === true,
+        bio: existingDoc.bio || '',
+        description: existingDoc.description || '',
+        nameTag: existingDoc.nameTag || '',
+        provider: providerId,
+      });
+    }
+
     // First-time user: prompt for a plain display name and full profile
-    setUsername(getDefaultUsernameFromEmail(normalized));
+    setUsername(existingDoc?.username || defaultHandle);
     setStatus('username-setup');
     setError(null);
   }, []);

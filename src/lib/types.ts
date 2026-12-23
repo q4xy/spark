@@ -117,6 +117,7 @@ export interface RegisteredUserLog {
   uid: string;
   email: string;
   displayName: string;
+  displayNameLower?: string;
   username: string;
   photoURL?: string;
   profileCompleted?: boolean;

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { MessageCircle, Search, X } from 'lucide-react';
 import { SANDBOX_USERS } from '../data/sandboxData';
 import type { RegisteredUserLog } from '../lib/types';
-import { getAvatarColor, normalizeEmail, normalizeUsername } from '../lib/utils';
-import { searchUsersByUsername } from '../services/users';
+import { getAvatarColor, normalizeEmail } from '../lib/utils';
+import { searchUsersByDisplayNameOrEmail } from '../services/users';
 import { Avatar } from './Avatar';
 
 interface AddFriendSearchProps {
@@ -25,10 +25,10 @@ export function AddFriendSearch({
   const [results, setResults] = useState<RegisteredUserLog[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const normalized = normalizeUsername(query);
+  const searchText = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!normalized) {
+    if (!searchText) {
       setResults([]);
       setLoading(false);
       return;
@@ -43,12 +43,13 @@ export function AddFriendSearch({
           const filtered = SANDBOX_USERS.filter(
             (u) =>
               u.email !== me &&
-              (u.username.toLowerCase().includes(normalized) ||
-                u.displayName.toLowerCase().includes(normalized))
+              (u.username.toLowerCase().includes(searchText) ||
+                u.displayName.toLowerCase().includes(searchText) ||
+                u.email.toLowerCase().includes(searchText))
           );
           if (!cancelled) setResults(filtered);
         } else {
-          const found = await searchUsersByUsername(normalized, myEmail);
+          const found = await searchUsersByDisplayNameOrEmail(searchText, myEmail);
           if (!cancelled) setResults(found);
         }
       } catch {
@@ -56,13 +57,13 @@ export function AddFriendSearch({
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, 220);
+    }, 300);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [normalized, myEmail, isSandbox]);
+  }, [searchText, myEmail, isSandbox]);
 
   return (
     <div className="relative">
@@ -91,13 +92,13 @@ export function AddFriendSearch({
         )}
       </div>
 
-      {normalized && (
+      {searchText && (
         <div className="mt-2 max-h-60 overflow-y-auto rounded-xl border border-[#222E35] bg-[#182229]">
           {loading ? (
-            <p className="px-3.5 py-3 text-[0.8rem] text-[#737373]">Searching {normalized}…</p>
+            <p className="px-3.5 py-3 text-[0.8rem] text-[#737373]">Searching {searchText}…</p>
           ) : results.length === 0 ? (
             <p className="px-3.5 py-3 text-[0.8rem] text-[#737373]">
-              No user found matching {normalized}.
+              No user found matching {searchText}.
             </p>
           ) : (
             <ul className="divide-y divide-[#1C1C1E]">

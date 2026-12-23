@@ -12,6 +12,7 @@ import {
   startAt,
   where,
 } from 'firebase/firestore';
+import type { QuerySnapshot } from 'firebase/firestore';
 import { ADMIN_EMAIL } from '../lib/constants';
 import { db, isFirebaseConfigured } from '../lib/firebase';
 import type { RegisteredUserLog } from '../lib/types';
@@ -45,6 +46,9 @@ function docToUserLog(id: string, data: Record<string, unknown>): RegisteredUser
     username: normalizeUsername(
       String(data.username || getDefaultUsernameFromEmail(email || 'user@spark.app'))
     ),
+    displayNameLower: typeof data.displayNameLower === 'string'
+      ? data.displayNameLower
+      : String(data.displayName || getDisplayNameFromEmail(email || 'user@spark.app')).toLowerCase(),
     photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
     profileCompleted: data.profileCompleted === true,
     bio: typeof data.bio === 'string' ? data.bio : '',
@@ -102,6 +106,7 @@ export async function syncUserProfileDoc(params: {
         uid: params.uid,
         email: normalizedEmail,
         displayName,
+        displayNameLower: displayName.toLowerCase(),
         username,
         photoURL: params.photoURL || '',
         ...(params.profileCompleted !== undefined ? { profileCompleted: params.profileCompleted } : {}),
@@ -118,6 +123,7 @@ export async function syncUserProfileDoc(params: {
         {
           email: normalizedEmail,
           displayName,
+          displayNameLower: displayName.toLowerCase(),
           username,
           ...(params.photoURL !== undefined ? { photoURL: params.photoURL } : {}),
           ...(params.profileCompleted !== undefined ? { profileCompleted: params.profileCompleted } : {}),
@@ -157,34 +163,67 @@ export async function isUsernameAvailable(rawUsername: string, myUid: string): P
 }
 
 /**
- * Searches users by username prefix or exact match for adding friends.
+ * Searches profiles by display name (displayNameLower) or email prefix.
+ * Uses two bounded queries and returns at most 10 unique users, excluding the
+ * signed-in user.
  */
-export async function searchUsersByUsername(
+export async function searchUsersByDisplayNameOrEmail(
   rawQuery: string,
   myEmail: string
 ): Promise<RegisteredUserLog[]> {
-  const prefix = normalizeUsername(rawQuery);
-  if (!prefix) return [];
+  const queryText = rawQuery.trim().toLowerCase();
+  if (!queryText) return [];
   if (!isFirebaseConfigured || !db) return [];
 
-  const q = query(
+  const me = normalizeEmail(myEmail);
+  const nameQuery = query(
     collection(db, USERS_COLLECTION),
-    orderBy('username'),
-    startAt(prefix),
-    endAt(`${prefix}\uf8ff`),
-    limit(15)
+    orderBy('displayNameLower'),
+    startAt(queryText),
+    endAt(`${queryText}\uf8ff`),
+    limit(10)
+  );
+  const emailQuery = query(
+    collection(db, USERS_COLLECTION),
+    orderBy('email'),
+    startAt(queryText),
+    endAt(`${queryText}\uf8ff`),
+    limit(10)
   );
 
-  const snap = await getDocs(q);
-  const me = normalizeEmail(myEmail);
-  const results: RegisteredUserLog[] = [];
-  snap.forEach((docSnap) => {
-    const user = docToUserLog(docSnap.id, docSnap.data() as Record<string, unknown>);
-    if (user.email && user.email !== me) {
-      results.push(user);
-    }
-  });
-  return results;
+  const [nameSnap, emailSnap] = await Promise.all([
+    getDocs(nameQuery),
+    getDocs(emailQuery),
+  ]);
+
+  const users = new Map<string, RegisteredUserLog>();
+  const collect = (snap: QuerySnapshot) => {
+    snap.forEach((docSnap) => {
+      const user = docToUserLog(docSnap.id, docSnap.data() as Record<string, unknown>);
+      if (!user.email || user.email === me) return;
+      users.set(user.uid || user.email, user);
+    });
+  };
+  collect(nameSnap);
+  collect(emailSnap);
+
+  return [...users.values()]
+    .sort((a, b) => {
+      const aExact = a.email === queryText ? 0 : 1;
+      const bExact = b.email === queryText ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+
+      const aName = (a.displayNameLower || a.displayName.toLowerCase()).startsWith(queryText)
+        ? 0
+        : 1;
+      const bName = (b.displayNameLower || b.displayName.toLowerCase()).startsWith(queryText)
+        ? 0
+        : 1;
+      if (aName !== bName) return aName - bName;
+
+      return a.email.localeCompare(b.email);
+    })
+    .slice(0, 10);
 }
 
 /**
