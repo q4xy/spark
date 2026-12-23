@@ -1,0 +1,18 @@
+{
+  "name": "Spark",
+  "short_name": "Spark",
+  "description": "Private friend-group messaging, 24h stories, and weekly highlights.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

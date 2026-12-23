@@ -1,0 +1,176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ------------------------------------------------------------------
+    // Spark — Free Spark Plan (Zero Firebase Storage)
+    // Primary Admin: saravanan.dev77@gmail.com (Gmail ignores dots).
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'google.com'
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && userEmail() == 'saravanan.dev77@gmail.com';
+    }
+
+    // ------------------------------------------------------------------
+    // Registered User Profiles (users/{uid})
+    // Verified users can run bounded @username queries to add friends.
+    // Full directory listing is restricted to the primary admin.
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isVerifiedUser() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && request.query.limit <= 20);
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == uid
+        && request.resource.data.email.lower() == userEmail()
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL.size() <= 250000);
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Presence & Contact Directory
+    // ------------------------------------------------------------------
+    match /presence/{email} {
+      allow read: if isVerifiedUser();
+      allow create, update: if isVerifiedUser()
+        && userEmail() == email.lower()
+        && request.resource.data.email.lower() == userEmail()
+        && (!('avatarUrl' in request.resource.data) || request.resource.data.avatarUrl.size() <= 250000);
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Temporary DM Relay Queue (auto-deleted immediately on receipt)
+    // ------------------------------------------------------------------
+    match /pending_messages/{messageId} {
+      allow read: if isVerifiedUser() && (
+        resource.data.recipientEmail == userEmail() ||
+        resource.data.senderEmail == userEmail()
+      );
+      allow create: if isVerifiedUser()
+        && request.resource.data.senderEmail == userEmail()
+        && request.resource.data.recipientEmail is string
+        && request.resource.data.recipientEmail != userEmail()
+        && request.resource.data.type in ['text', 'snap', 'video', 'file']
+        && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000)
+        && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000)
+        && (!('fileDataUrl' in request.resource.data) || request.resource.data.fileDataUrl.size() <= 750000);
+      allow delete: if isVerifiedUser() && (
+        resource.data.recipientEmail == userEmail() ||
+        resource.data.senderEmail == userEmail()
+      );
+      allow update: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Lightweight Delivery / Read Receipts (auto-deleted by sender)
+    // ------------------------------------------------------------------
+    match /pending_receipts/{receiptId} {
+      allow read: if isVerifiedUser() && (
+        resource.data.senderEmail == userEmail() ||
+        resource.data.recipientEmail == userEmail()
+      );
+      allow create: if isVerifiedUser()
+        && request.resource.data.recipientEmail == userEmail()
+        && request.resource.data.status in ['delivered', 'read'];
+      allow delete: if isVerifiedUser() && (
+        resource.data.senderEmail == userEmail() ||
+        resource.data.recipientEmail == userEmail()
+      );
+      allow update: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Admin Moderation Chat Archive (disclosed in UI notice)
+    // Any verified user can write; ONLY primary admin can read.
+    // ------------------------------------------------------------------
+    match /admin_chats/{conversationId} {
+      allow read: if isAdmin();
+      allow create, update: if isVerifiedUser();
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isAdmin();
+        allow create: if isVerifiedUser()
+          && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000);
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Discord-style Group Channels & Messages
+    // ------------------------------------------------------------------
+    match /channels/{channelId} {
+      allow read: if isVerifiedUser();
+      allow create: if isVerifiedUser();
+      allow update, delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isVerifiedUser();
+        allow create: if isVerifiedUser()
+          && request.resource.data.senderEmail == userEmail()
+          && request.resource.data.type in ['text', 'snap', 'video', 'file']
+          && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000)
+          && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000)
+          && (!('fileDataUrl' in request.resource.data) || request.resource.data.fileDataUrl.size() <= 750000);
+        allow delete: if isVerifiedUser() && (
+          resource.data.senderEmail == userEmail() || isAdmin()
+        );
+        allow update: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Per-Chat Themes
+    // ------------------------------------------------------------------
+    match /chat_themes/{conversationId} {
+      allow read, create, update: if isVerifiedUser();
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Ephemeral 24-hour Image Stories
+    // ------------------------------------------------------------------
+    match /stories/{storyId} {
+      allow read: if isVerifiedUser();
+      allow create: if isVerifiedUser()
+        && request.resource.data.authorEmail == userEmail()
+        && request.resource.data.expiresAt is number
+        && request.resource.data.mediaUrl is string
+        && request.resource.data.mediaUrl.size() <= 750000;
+      allow update: if isVerifiedUser() && (
+        resource.data.authorEmail == userEmail() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewerEmails'])
+      );
+      allow delete: if isVerifiedUser() && (
+        resource.data.authorEmail == userEmail() || isAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // FCM Push Tokens
+    // ------------------------------------------------------------------
+    match /fcm_tokens/{email} {
+      allow read: if isVerifiedUser() && (userEmail() == email.lower() || isAdmin());
+      allow create, update: if isVerifiedUser() && userEmail() == email.lower();
+      allow delete: if isVerifiedUser() && (userEmail() == email.lower() || isAdmin());
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
