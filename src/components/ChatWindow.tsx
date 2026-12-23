@@ -336,6 +336,7 @@ export function ChatWindow({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const uploadCancelRef = useRef<AbortController | null>(null);
 
   const me = normalizeEmail(myEmail);
   const grouped = useMemo(() => groupMessages(messages), [messages]);
@@ -415,8 +416,6 @@ export function ChatWindow({
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     await onSendText(clean, currentReply);
   };
-
-  const uploadCancelRef = useRef<AbortController | null>(null);
 
   const handleSelectedFiles = async (files: File[]) => {
     const valid = files.filter((file) => file.size <= MAX_UPLOAD_BYTES);

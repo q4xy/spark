@@ -254,6 +254,7 @@ export function ChannelChatView({
   const fileRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const uploadCancelRef = useRef<AbortController | null>(null);
   const me = normalizeEmail(myEmail);
 
   useEffect(() => {
@@ -310,8 +311,6 @@ export function ChannelChatView({
     setDraft('');
     await sendPayload({ type: 'text', text: clean });
   };
-
-  const uploadCancelRef = useRef<AbortController | null>(null);
 
   const handleUploadFiles = async (files: File[]) => {
     const valid = files.filter((file) => file.size <= MAX_UPLOAD_BYTES);
