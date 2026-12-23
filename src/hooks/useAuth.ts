@@ -37,6 +37,8 @@ import {
 } from '../services/users';
 import { SANDBOX_ME } from '../data/sandboxData';
 
+const SANDBOX_ALLOWED_IN_ENV = import.meta.env.DEV;
+
 export interface ProfileUpdatePayload {
   displayName?: string;
   username?: string;
@@ -78,26 +80,35 @@ export interface AuthState {
 export function useAuth(): AuthState {
   const [status, setStatus] = useState<AuthStatus>(() => {
     if (!isFirebaseConfigured) {
-      return window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
-        ? 'authorized'
-        : 'unauthenticated';
+      if (SANDBOX_ALLOWED_IN_ENV && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true') {
+        return 'authorized';
+      }
+      return 'unauthenticated';
     }
     return 'loading';
   });
   const [uid, setUid] = useState<string>(() =>
-    !isFirebaseConfigured && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
+    !isFirebaseConfigured &&
+    SANDBOX_ALLOWED_IN_ENV &&
+    window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
       ? 'sandbox_admin_uid'
       : ''
   );
   const [email, setEmail] = useState<string>(() =>
-    !isFirebaseConfigured && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
+    !isFirebaseConfigured &&
+    SANDBOX_ALLOWED_IN_ENV &&
+    window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
       ? SANDBOX_ME
       : ''
   );
   const [displayName, setDisplayName] = useState<string>(() => {
     const saved = window.localStorage.getItem(DISPLAY_NAME_STORAGE_KEY);
     if (saved) return saved;
-    if (!isFirebaseConfigured && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true') {
+    if (
+      !isFirebaseConfigured &&
+      SANDBOX_ALLOWED_IN_ENV &&
+      window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
+    ) {
       return 'Saravanan';
     }
     return '';
@@ -105,7 +116,11 @@ export function useAuth(): AuthState {
   const [username, setUsername] = useState<string>(() => {
     const saved = window.localStorage.getItem(USERNAME_STORAGE_KEY);
     if (saved) return saved;
-    if (!isFirebaseConfigured && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true') {
+    if (
+      !isFirebaseConfigured &&
+      SANDBOX_ALLOWED_IN_ENV &&
+      window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
+    ) {
       return 'saravanan';
     }
     return '';
@@ -117,7 +132,10 @@ export function useAuth(): AuthState {
     () => window.localStorage.getItem(AVATAR_URL_STORAGE_KEY) || ''
   );
   const [isSandbox, setIsSandbox] = useState<boolean>(
-    () => !isFirebaseConfigured && window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
+    () =>
+      !isFirebaseConfigured &&
+      SANDBOX_ALLOWED_IN_ENV &&
+      window.localStorage.getItem(SANDBOX_MODE_KEY) === 'true'
   );
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -458,7 +476,7 @@ export function useAuth(): AuthState {
   }, []);
 
   const enterSandboxPreview = useCallback(() => {
-    if (isFirebaseConfigured) return;
+    if (!SANDBOX_ALLOWED_IN_ENV || isFirebaseConfigured) return;
     window.localStorage.setItem(SANDBOX_MODE_KEY, 'true');
     setIsSandbox(true);
     setUid('sandbox_admin_uid');

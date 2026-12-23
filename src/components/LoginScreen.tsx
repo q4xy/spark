@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, Eye, EyeOff, LockKeyhole, ShieldOff } from 'lucide-react';
+import { ArrowLeft, Check, Eye, EyeOff, Lock, LockKeyhole, ShieldOff } from 'lucide-react';
 import { APP_NAME } from '../lib/constants';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { isValidEmail } from '../lib/utils';
@@ -185,7 +185,20 @@ const dismissAdTip = () => {
                 </button>
               </form>
 
-              {!isFirebaseConfigured && <button type="button" onClick={props.onEnterSandbox} className="mt-4 h-11 w-full rounded-xl border border-[var(--spark-border)] text-sm">Open local preview</button>}
+              {!isFirebaseConfigured && import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={props.onEnterSandbox}
+                  className="mt-4 h-11 w-full rounded-xl border border-[var(--spark-border)] text-sm"
+                >
+                  Open local preview
+                </button>
+              )}
+
+              <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                <Lock className="h-3.5 w-3.5" />
+                Encrypted in transit
+              </p>
             </>
           )}
         </section>

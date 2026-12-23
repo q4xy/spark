@@ -1294,9 +1294,9 @@ export function ChatWindow({
             </button>
           </div>
 
-          <p className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <Lock className="h-3.5 w-3.5" />
-            End-to-end encrypted
+            Encrypted in transit
           </p>
         </div>
       </footer>

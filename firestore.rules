@@ -27,8 +27,8 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------
     // Registered User Profiles (users/{uid})
-    // Verified users can run bounded @username queries to add friends.
-    // Full directory listing is restricted to the primary admin.
+    // Verified users can run bounded searches (<=20 results) to add friends.
+    // Direct profile reads are owner/admin only; admin can list the full directory.
     // ------------------------------------------------------------------
     match /users/{uid} {
       allow get: if isVerifiedUser() && (request.auth.uid == uid || isAdmin());
@@ -105,7 +105,9 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow read: if isAdmin();
         allow create: if isVerifiedUser()
-          && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000);
+          && request.resource.data.senderEmail == userEmail()
+          && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000)
+          && (!('fileDataUrl' in request.resource.data) || request.resource.data.fileDataUrl.size() <= 750000);
         allow update, delete: if isAdmin();
       }
     }
