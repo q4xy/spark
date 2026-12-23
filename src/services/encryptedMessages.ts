@@ -186,27 +186,29 @@ export async function decryptEncryptedMessage(
   }
 }
 
+export function isEncryptedPayload(payload: PendingMessagePayload): boolean {
+  return payload.encrypted === true || (!!payload.ciphertext && !!payload.iv);
+}
+
 export async function decryptIncomingPayload(
   payload: PendingMessagePayload
 ): Promise<string | undefined> {
-  if (!payload.encrypted) return payload.text;
+  if (!isEncryptedPayload(payload)) return payload.text;
 
-  if (!payload.iv || !payload.senderId || !payload.receiverId) {
-    console.error('[Spark] Encrypted pending message is missing IV or participant UIDs', {
-      id: payload.id,
-      conversationId: payload.conversationId,
-    });
+  const ciphertext = payload.ciphertext || payload.text;
+  const { iv, senderId, receiverId } = payload;
+
+  if (!ciphertext || !iv || !senderId || !receiverId) {
+    const err = new Error('Encrypted pending message is missing ciphertext, IV, or participant UIDs');
+    console.error('[Spark] Decrypt failed:', { messageId: payload.id, senderId, receiverId, err });
     return undefined;
   }
 
   try {
-    const key = await deriveConversationKey(payload.senderId, payload.receiverId);
-    return await decryptMessage({ ciphertext: payload.text || '', iv: payload.iv }, key);
+    const key = await deriveConversationKey(senderId, receiverId);
+    return await decryptMessage({ ciphertext, iv }, key);
   } catch (err) {
-    logCryptoError('decrypt incoming pending message', {
-      id: payload.id,
-      conversationId: payload.conversationId,
-    }, err);
+    console.error('[Spark] Decrypt failed:', { messageId: payload.id, senderId, receiverId, err });
     return undefined;
   }
 }

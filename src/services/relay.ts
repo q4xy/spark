@@ -114,7 +114,13 @@ export function subscribeIncomingMessages(
       snapshot.docChanges().forEach((change) => {
         if (change.type === 'added') {
           const data = change.doc.data() as PendingMessagePayload;
-          void onMessage({ ...data, id: data.id || change.doc.id });
+          const payload: PendingMessagePayload = { ...data, id: data.id || change.doc.id };
+
+          if ((payload.encrypted === true || payload.ciphertext) && !payload.ciphertext && payload.text) {
+            payload.ciphertext = payload.text;
+          }
+
+          void onMessage(payload);
         }
       });
     },

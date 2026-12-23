@@ -88,6 +88,7 @@ export interface PendingMessagePayload {
   createdAt: number;
   replyToId?: string;
   replyPreview?: string;
+  ciphertext?: string;
   senderId?: string;
   receiverId?: string;
   iv?: string;

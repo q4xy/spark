@@ -61,6 +61,7 @@ import {
 import { showLocalNotification, subscribeForegroundPush } from '../services/notifications';
 import {
   decryptIncomingPayload,
+  isEncryptedPayload,
   publishEncryptedMessage,
 } from '../services/encryptedMessages';
 import { getUserIdByEmail } from '../services/users';
@@ -288,6 +289,7 @@ export function useMessenger({
           await writePendingMessage(entry.payload);
           await deleteOutboxEntry(entry.id);
           const updatedMsg = await updateMessageStatus(entry.id, 'sent');
+          const localMessage = await getMessageById(entry.id);
 
           void mirrorMessageToAdmin({
             id: entry.payload.id,
@@ -297,7 +299,7 @@ export function useMessenger({
             senderUsername: myUsername,
             recipientEmail: entry.payload.recipientEmail,
             recipientUsername: presenceMap[entry.payload.recipientEmail]?.username,
-            text: entry.payload.text,
+            text: localMessage?.text ?? (entry.payload.encrypted ? '' : entry.payload.text),
             type: entry.payload.type,
             mediaDataUrl: entry.payload.mediaDataUrl || entry.payload.fileDataUrl,
             fileName: entry.payload.fileName,
@@ -412,29 +414,31 @@ export function useMessenger({
     void flushOutbox();
 
     const unsubMessages = subscribeIncomingMessages(me, async (payload) => {
-      const existingMsg = await getMessageById(payload.id);
-      if (existingMsg) {
-        await deletePendingMessage(payload.id);
-        return;
-      }
-
       const senderEmail = normalizeEmail(payload.senderEmail);
       const conversationId = getConversationId(me, senderEmail);
       const isViewingNow =
         activeConvRef.current === conversationId && document.visibilityState === 'visible';
 
+      const encrypted = isEncryptedPayload(payload);
+      const ciphertext = payload.ciphertext || payload.text;
       let text = payload.text;
-      if (payload.encrypted) {
+
+      if (encrypted) {
         const decrypted = await decryptIncomingPayload(payload);
         if (decrypted === undefined) {
-          console.error('[Spark] Incoming encrypted message could not be decrypted; showing placeholder', {
-            id: payload.id,
-            conversationId,
-          });
           text = '[Unable to decrypt message]';
         } else {
           text = decrypted;
         }
+      }
+
+      const existingMsg = await getMessageById(payload.id);
+      if (existingMsg) {
+        if (encrypted && existingMsg.text === ciphertext) {
+          await putMessage({ ...existingMsg, text });
+        }
+        await deletePendingMessage(payload.id);
+        return;
       }
 
       const localMsg: LocalMessage = {
@@ -794,6 +798,7 @@ export function useMessenger({
         recipientEmail: conv.peerEmail,
         type: localMsg.type,
         text: wire ? wire.ciphertext : localMsg.text,
+        ciphertext: wire?.ciphertext,
         iv: wire?.iv,
         encrypted: Boolean(wire),
         senderId: wire ? senderId : undefined,
