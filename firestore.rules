@@ -65,7 +65,19 @@ service cloud.firestore {
         && request.resource.data.recipientEmail is string
         && request.resource.data.recipientEmail != userEmail()
         && request.resource.data.type in ['text', 'snap', 'video', 'file']
-        && (!('text' in request.resource.data) || request.resource.data.text.size() <= 4000)
+        && (!('text' in request.resource.data) || (
+          (('encrypted' in request.resource.data) && request.resource.data.encrypted == true)
+            ? request.resource.data.text.size() <= 20000
+            : request.resource.data.text.size() <= 4000
+        ))
+        && (!('encrypted' in request.resource.data) || request.resource.data.encrypted == true)
+        && (!('iv' in request.resource.data) || request.resource.data.iv.size() == 16)
+        && (!('senderId' in request.resource.data) || request.resource.data.senderId is string)
+        && (!('receiverId' in request.resource.data) || request.resource.data.receiverId is string)
+        && (!(('encrypted' in request.resource.data) && request.resource.data.encrypted == true)
+          || (request.resource.data.iv.size() == 16
+            && request.resource.data.senderId is string
+            && request.resource.data.receiverId is string))
         && (!('mediaDataUrl' in request.resource.data) || request.resource.data.mediaDataUrl.size() <= 750000)
         && (!('fileDataUrl' in request.resource.data) || request.resource.data.fileDataUrl.size() <= 750000);
       allow delete: if isVerifiedUser() && (
@@ -91,6 +103,32 @@ service cloud.firestore {
         resource.data.recipientEmail == userEmail()
       );
       allow update: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // End-to-End Encrypted Messages (AES-GCM 256, per-conversation key)
+    // ------------------------------------------------------------------
+    match /encrypted_messages/{messageId} {
+      function isParticipant() {
+        return isSignedIn() && (
+          request.auth.uid == resource.data.senderId ||
+          request.auth.uid == resource.data.receiverId
+        );
+      }
+
+      allow get, list: if isAdmin() || isParticipant();
+      allow create: if isVerifiedUser()
+        && request.auth.uid == request.resource.data.senderId
+        && request.resource.data.chatId is string
+        && request.resource.data.chatId.size() > 0
+        && request.resource.data.receiverId is string
+        && request.resource.data.encrypted == true
+        && request.resource.data.ciphertext is string
+        && request.resource.data.ciphertext.size() > 0
+        && request.resource.data.iv is string
+        && request.resource.data.iv.size() == 16
+        && request.resource.data.createdAt is number;
+      allow update, delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------

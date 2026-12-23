@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Film,
+  Lock,
   MessageSquare,
   MessageSquarePlus,
   Paperclip,
@@ -13,6 +14,8 @@ import { SANDBOX_USERS } from '../data/sandboxData';
 import type { AdminChatMessage, AdminChatSummary, RegisteredUserLog } from '../lib/types';
 import { cn, formatBytes, formatMessageTime, formatRelativeAge, getAvatarColor, normalizeEmail } from '../lib/utils';
 import { subscribeAdminChatMessages, subscribeAdminChats } from '../services/relay';
+import { subscribeEncryptedMessages, type EncryptedMessageRecord } from '../services/encryptedMessages';
+import { EncryptedAdminThread } from './EncryptedAdminThread';
 import { isAdminEmail, listRegisteredUsers, timestampToMs } from '../services/users';
 import { Avatar } from './Avatar';
 
@@ -36,13 +39,15 @@ export function AdminDirectoryTab({
   onStartChat,
   onToast,
 }: AdminDirectoryTabProps) {
-  const [section, setSection] = useState<'chats' | 'users'>('chats');
+  const [section, setSection] = useState<'chats' | 'users' | 'encrypted'>('chats');
   const [users, setUsers] = useState<RegisteredUserLog[]>([]);
   const [chats, setChats] = useState<AdminChatSummary[]>([]);
   const [selectedChat, setSelectedChat] = useState<AdminChatSummary | null>(null);
   const [threadMessages, setThreadMessages] = useState<AdminChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [encryptedDocs, setEncryptedDocs] = useState<EncryptedMessageRecord[]>([]);
+  const [selectedEncryptedChatId, setSelectedEncryptedChatId] = useState<string | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -64,6 +69,14 @@ export function AdminDirectoryTab({
     return subscribeAdminChats(
       (list) => setChats(list),
       (msg) => onToast(`Admin chats error: ${msg}`, 'warning')
+    );
+  }, [isSandbox, myEmail, onToast]);
+
+  useEffect(() => {
+    if (!isAdminEmail(myEmail) || isSandbox) return;
+    return subscribeEncryptedMessages(
+      (docs) => setEncryptedDocs(docs),
+      (msg) => onToast(`Encrypted messages error: ${msg}`, 'warning')
     );
   }, [isSandbox, myEmail, onToast]);
 
@@ -101,6 +114,48 @@ export function AdminDirectoryTab({
       c.lastMessage.toLowerCase().includes(q)
     );
   });
+
+  const encryptedThreads = useMemo(() => {
+    const map = new Map<string, { chatId: string; participants: string[]; lastTimestamp: number }>();
+    for (const doc of encryptedDocs) {
+      const ts = timestampToMs(doc.createdAt);
+      const existing = map.get(doc.chatId);
+      if (!existing || ts > existing.lastTimestamp) {
+        map.set(doc.chatId, {
+          chatId: doc.chatId,
+          participants: Array.from(
+            new Set([doc.senderEmail, doc.receiverEmail].filter(Boolean) as string[])
+          ),
+          lastTimestamp: ts,
+        });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+  }, [encryptedDocs]);
+
+  const filteredEncryptedThreads = encryptedThreads.filter((thread) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      thread.participants.join(' ').toLowerCase().includes(q) ||
+      thread.chatId.toLowerCase().includes(q)
+    );
+  });
+
+  const selectedEncryptedThread = selectedEncryptedChatId
+    ? encryptedThreads.find((thread) => thread.chatId === selectedEncryptedChatId) || null
+    : null;
+
+  if (selectedEncryptedThread) {
+    return (
+      <EncryptedAdminThread
+        chatId={selectedEncryptedThread.chatId}
+        participantEmails={selectedEncryptedThread.participants}
+        onBack={() => setSelectedEncryptedChatId(null)}
+        onToast={onToast}
+      />
+    );
+  }
 
   if (selectedChat) {
     const title =
@@ -218,7 +273,7 @@ export function AdminDirectoryTab({
                 Admin
               </h1>
               <p className="truncate text-[0.7rem] text-[var(--text-muted)]">
-                {chats.length} chats · {users.length} users
+                {chats.length} chats · {encryptedThreads.length} encrypted · {users.length} users
               </p>
             </div>
           </div>
@@ -233,12 +288,12 @@ export function AdminDirectoryTab({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-1">
+        <div className="mt-3 grid grid-cols-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-1">
           <button
             type="button"
             onClick={() => setSection('chats')}
             className={cn(
-              'flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 text-[0.8rem] font-semibold transition-colors',
+              'flex items-center justify-center gap-1 whitespace-nowrap rounded-lg py-1.5 text-[0.8rem] font-semibold transition-colors',
               section === 'chats'
                 ? 'bg-[var(--bg-surface-hover)] text-[var(--accent-2)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -251,7 +306,7 @@ export function AdminDirectoryTab({
             type="button"
             onClick={() => setSection('users')}
             className={cn(
-              'flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 text-[0.8rem] font-semibold transition-colors',
+              'flex items-center justify-center gap-1 whitespace-nowrap rounded-lg py-1.5 text-[0.8rem] font-semibold transition-colors',
               section === 'users'
                 ? 'bg-[var(--bg-surface-hover)] text-[var(--accent-2)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -259,6 +314,19 @@ export function AdminDirectoryTab({
           >
             <Users className="h-3.5 w-3.5" />
             Users
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('encrypted')}
+            className={cn(
+              'flex items-center justify-center gap-1 whitespace-nowrap rounded-lg py-1.5 text-[0.8rem] font-semibold transition-colors',
+              section === 'encrypted'
+                ? 'bg-[var(--bg-surface-hover)] text-[var(--accent-2)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <Lock className="h-3.5 w-3.5" />
+            Encrypted
           </button>
         </div>
       </header>
@@ -271,13 +339,48 @@ export function AdminDirectoryTab({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={
-              section === 'users' ? 'Filter by username or email' : 'Search conversations…'
+              section === 'users'
+                ? 'Filter by username or email'
+                : section === 'encrypted'
+                  ? 'Search encrypted threads…'
+                  : 'Search conversations…'
             }
             className="h-9.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] pr-3 pl-9 text-[0.85rem] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-2)] focus:outline-none"
           />
         </div>
 
-        {section === 'chats' ? (
+        {section === 'encrypted' ? (
+          filteredEncryptedThreads.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-6 text-center text-[0.84rem] text-[var(--text-muted)]">
+              No encrypted messages yet.
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]">
+              {filteredEncryptedThreads.map((thread) => (
+                <li key={thread.chatId}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEncryptedChatId(thread.chatId)}
+                    className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[0.85rem] font-semibold text-[var(--text-primary)]">
+                        {thread.participants.join(' ↔ ')}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1 text-[0.78rem] text-[var(--text-muted)]">
+                        <Lock className="h-3 w-3" />
+                        Encrypted · AES-GCM 256
+                      </p>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap text-[0.7rem] tabular-nums text-[var(--text-muted)]">
+                      {thread.lastTimestamp ? formatRelativeAge(thread.lastTimestamp) : '—'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : section === 'chats' ? (
           filteredChats.length === 0 ? (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-6 text-center text-[0.84rem] text-[var(--text-muted)]">
               {isSandbox

@@ -59,6 +59,11 @@ import {
   writePendingMessage,
 } from '../services/relay';
 import { showLocalNotification, subscribeForegroundPush } from '../services/notifications';
+import {
+  decryptIncomingPayload,
+  publishEncryptedMessage,
+} from '../services/encryptedMessages';
+import { getUserIdByEmail } from '../services/users';
 
 function loadSavedChatThemes(): Record<string, SparkThemeId> {
   try {
@@ -418,13 +423,27 @@ export function useMessenger({
       const isViewingNow =
         activeConvRef.current === conversationId && document.visibilityState === 'visible';
 
+      let text = payload.text;
+      if (payload.encrypted) {
+        const decrypted = await decryptIncomingPayload(payload);
+        if (decrypted === undefined) {
+          console.error('[Spark] Incoming encrypted message could not be decrypted; showing placeholder', {
+            id: payload.id,
+            conversationId,
+          });
+          text = '[Unable to decrypt message]';
+        } else {
+          text = decrypted;
+        }
+      }
+
       const localMsg: LocalMessage = {
         id: payload.id,
         conversationId,
         senderEmail,
         recipientEmail: me,
         type: payload.type,
-        text: payload.text,
+        text,
         mediaUrl: payload.mediaUrl,
         mediaDataUrl: payload.mediaDataUrl,
         mediaBlobKey: payload.mediaBlobKey,
@@ -479,6 +498,7 @@ export function useMessenger({
         pinnedMessageId: existingConv?.pinnedMessageId,
         pinnedMessagePreview: existingConv?.pinnedMessagePreview,
         muted: existingConv?.muted,
+        peerUid: payload.senderId || existingConv?.peerUid,
       });
 
       await sendReceipt(localMsg.id, conversationId, senderEmail, me, isViewingNow ? 'read' : 'delivered');
@@ -551,9 +571,12 @@ export function useMessenger({
         return existing;
       }
 
+      const peerUid = await getUserIdByEmail(peerEmail);
+
       const conv: Conversation = {
         id,
         peerEmail,
+        peerUid,
         peerDisplayName:
           peerDisplayName?.trim() ||
           presenceMap[peerEmail]?.displayName ||
@@ -597,7 +620,7 @@ export function useMessenger({
       viewOnce?: boolean;
       replyTo?: LocalMessage | null;
     }) => {
-      const conv = await getConversation(params.conversationId);
+      let conv = await getConversation(params.conversationId);
       if (!conv) return;
 
       const createdAt = Date.now();
@@ -649,6 +672,68 @@ export function useMessenger({
         replyToId: params.replyTo?.id,
         replyPreview,
       };
+
+      if (!myUid) {
+        console.error('[Spark] Cannot send: current user UID is unavailable');
+        pushToast('Not signed in — message not sent', 'danger');
+        return;
+      }
+
+      let senderId = myUid;
+      let receiverId = conv.isSavedMessages ? myUid : conv.peerUid;
+      if (!conv.isSavedMessages && !receiverId) {
+        receiverId = await getUserIdByEmail(conv.peerEmail);
+        if (receiverId) {
+          conv = { ...conv, peerUid: receiverId };
+          await putConversation(conv);
+        }
+      }
+      if (!conv.isSavedMessages && !receiverId) {
+        console.warn('[Spark] Peer UID unavailable; deriving key from email fallback', {
+          peerEmail: conv.peerEmail,
+        });
+        receiverId = conv.peerEmail;
+      }
+      if (!receiverId) {
+        console.error('[Spark] Cannot determine encryption recipient; message not sent', {
+          conversationId: params.conversationId,
+          peerEmail: conv.peerEmail,
+        });
+        pushToast('Could not resolve recipient — message not sent', 'danger');
+        return;
+      }
+
+      let wire: { ciphertext: string; iv: string } | null = null;
+      if (isFirebaseConfigured && !isSandbox) {
+        try {
+          wire = await publishEncryptedMessage({
+            messageId: id,
+            chatId: params.conversationId,
+            senderId,
+            receiverId,
+            text: localMsg.text || '',
+            type: localMsg.type,
+            senderEmail: me,
+            receiverEmail: conv.peerEmail,
+            createdAt,
+            fileName: localMsg.fileName,
+            fileSize: localMsg.fileSize,
+            fileMime: localMsg.fileMime,
+          });
+        } catch (err) {
+          console.error('[Spark] Send aborted: encrypted_messages write failed', {
+            messageId: id,
+            conversationId: params.conversationId,
+            senderId,
+            receiverId,
+            type: localMsg.type,
+            code: (err as { code?: string })?.code,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          pushToast('Encryption failed — message not sent', 'danger');
+          return;
+        }
+      }
 
       await putMessage(localMsg);
 
@@ -708,7 +793,11 @@ export function useMessenger({
         senderEmail: me,
         recipientEmail: conv.peerEmail,
         type: localMsg.type,
-        text: localMsg.text,
+        text: wire ? wire.ciphertext : localMsg.text,
+        iv: wire?.iv,
+        encrypted: Boolean(wire),
+        senderId: wire ? senderId : undefined,
+        receiverId: wire ? receiverId : undefined,
         mediaUrl: localMsg.mediaUrl,
         mediaDataUrl: localMsg.mediaDataUrl,
         mediaBlobKey: localMsg.mediaBlobKey,
@@ -725,7 +814,7 @@ export function useMessenger({
         viewOnce: localMsg.viewOnce,
         createdAt,
         replyToId: localMsg.replyToId,
-        replyPreview: localMsg.replyPreview,
+        replyPreview: wire ? undefined : localMsg.replyPreview,
       };
 
       if (!navigator.onLine || !isFirebaseConfigured) {

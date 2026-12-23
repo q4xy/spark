@@ -141,6 +141,32 @@ export async function syncUserProfileDoc(params: {
 }
 
 /**
+ * Resolves a user's document ID (UID) from their normalized email.
+ * The users rules allow bounded list queries (<=20) for verified users.
+ */
+export async function getUserIdByEmail(email: string): Promise<string | undefined> {
+  const normalized = normalizeEmail(email);
+  if (!isFirebaseConfigured || !db || !normalized) return undefined;
+
+  try {
+    const snapshot = await getDocs(
+      query(collection(db, USERS_COLLECTION), where('email', '==', normalized), limit(1))
+    );
+    const docSnap = snapshot.docs[0];
+    if (!docSnap) return undefined;
+    const data = docSnap.data() as { uid?: string; email?: string };
+    return data.uid || docSnap.id;
+  } catch (err) {
+    console.error('[Spark] Failed to resolve user UID by email', {
+      email: normalized,
+      code: (err as { code?: string })?.code,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
+  }
+}
+
+/**
  * Checks whether a username is already claimed by another user.
  */
 export async function isUsernameAvailable(rawUsername: string, myUid: string): Promise<boolean> {

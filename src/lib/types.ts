@@ -52,6 +52,7 @@ export interface Conversation {
   muted?: boolean;
   isSavedMessages?: boolean;
   chatTheme?: string;
+  peerUid?: string;
 }
 
 export interface OutboxEntry {
@@ -87,6 +88,10 @@ export interface PendingMessagePayload {
   createdAt: number;
   replyToId?: string;
   replyPreview?: string;
+  senderId?: string;
+  receiverId?: string;
+  iv?: string;
+  encrypted?: boolean;
 }
 
 export interface PendingReceiptPayload {

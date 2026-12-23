@@ -17,10 +17,11 @@
       ]
     },
     {
-      "collectionGroup": "stories",
+      "collectionGroup": "encrypted_messages",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "expiresAt", "order": "ASCENDING" }
+        { "fieldPath": "chatId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
       ]
     }
   ],
