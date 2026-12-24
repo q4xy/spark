@@ -197,7 +197,7 @@ const dismissAdTip = () => {
 
               <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                 <Lock className="h-3.5 w-3.5" />
-                Encrypted in transit
+                End-to-End Encrypted
               </p>
             </>
           )}

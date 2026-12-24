@@ -13,7 +13,7 @@ Runs **100% on the free Firebase Spark plan** (no Firebase Storage, no billing a
 - **24h Stories, Editor & Highlights:** Full-screen 9:16 HTML5 `<canvas>` Story Editor (filters, zoom, fit/cover, draggable text, doodles, emoji stickers), segmented Story Viewer, **Weekly Recap** video generator (`<canvas>` + `MediaRecorder`), and **Download Album (`.zip`)** via `jszip`.
 - **Streak Milestone Rewards:** Unlock flat dark accent themes (`Teal Dark`, `Blue`, `Violet`, `Coral`) and snap border frames at 7, 30, and 100 days.
 - **Admin Monitor (`saravanan.dev77@gmail.com`):** **Users** directory + real-time **Chats** moderation viewer reading from `admin_chats`.
-- **Transparent Privacy Notice:** `"Encrypted in transit • Moderated by admin (school project demo)"` shown on Login, Chat, and Settings.
+- **Transparent Privacy Notice:** `"End-to-End Encrypted • Moderated by admin (school project demo)"` shown on Login, Chat, and Settings.
 
 ## Firebase Setup (Free Spark Plan)
 
